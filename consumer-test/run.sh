@@ -12,6 +12,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLAYWRIGHT_VERSION=1.55.0
+TYPESCRIPT_VERSION=5.9.3
 
 usage() {
   echo "usage: $0 <browser|wasi> local <dist-dir> <version> | <browser|wasi> registry <version>" >&2
@@ -75,8 +76,10 @@ case "$PKG" in
     node contract.mjs "$VERSION"
     ;;
   browser)
-    cp "$HERE"/browser/*.html "$HERE"/browser/*.js "$HERE/browser/driver.mjs" .
-    npm install --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+    cp "$HERE"/browser/*.html "$HERE"/browser/*.js "$HERE"/browser/*.ts "$HERE/browser/driver.mjs" .
+    npm install --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION" "typescript@$TYPESCRIPT_VERSION"
+    npx tsc --noEmit --strict --target ES2020 --lib ES2020,DOM,ESNext.Disposable --module ESNext --moduleResolution bundler incoming-refs.ts
+    echo "ok: incomingRefs declarations narrow on status"
     if [ "${PLAYWRIGHT_DEPS:-}" = 1 ]; then
       npx playwright install --with-deps "${BROWSER:-chromium}"
     else

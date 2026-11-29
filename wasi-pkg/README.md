@@ -33,6 +33,12 @@ fails leaves the ones before it committed. It has no explicit transactions
 use `@minigraf/browser` (`BrowserDb.beginWrite()`), `@minigraf/node` or
 another binding (minigraf#824).
 
+The incoming-reference lookup is not available from this auto-commit REPL, which
+has no transaction handles or lookup command. For `incoming_refs`, use the Rust
+`minigraf` crate compiled for WASI (`WriteTransaction::incoming_refs` or
+`OwnedWriteTransaction::incoming_refs`), or a transaction-capable binding such as
+`@minigraf/browser` (`tx.incomingRefs`) or `@minigraf/node`.
+
 Use `MINIGRAF_WASI_WASM_PATH` or the `wasmPath` option to point the loader at
 an alternate `.wasm` file during tests or custom packaging.
 

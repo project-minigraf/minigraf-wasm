@@ -2,6 +2,7 @@
 // contract.html: the first writes to an IndexedDB database, the driver reloads
 // the page, and the second reads it back.
 import init, { BrowserDb } from '@minigraf/browser'
+import { writeIncomingRefs, readIncomingRefs, expectCode, complete, TARGET, statement } from './incoming-refs.js'
 
 const checks = []
 const check = (ok, what) => {
@@ -117,6 +118,51 @@ async function run() {
   }
   check(typeof finished === 'string' && finished.startsWith('[API-018] '), `a finished transaction is API-018 (${finished})`)
 
+  // Incoming references (minigraf#925), through the packed package's JS glue.
+  const incoming = BrowserDb.openInMemory()
+  await writeIncomingRefs(incoming, check)
+  readIncomingRefs(incoming, check)
+  const closed = incoming.beginWrite()
+  incoming.close()
+  expectCode(() => closed.incomingRefs(null, 'invalid', NaN), 'API-018', check, 'closed before argument validation')
+  closed.rollback()
+  closed.free()
+  incoming.free()
+
+  // Inject a real IndexedDB flush failure at the storage boundary. Restoring
+  // the API before checking STG-046 proves it is the database's failed state.
+  const failedName = `incoming-failed-${crypto.randomUUID()}`
+  const failed = await BrowserDb.open(failedName)
+  await failed.execute(statement('transact', ':incoming/a'))
+  const transaction = IDBDatabase.prototype.transaction
+  let injected = false, flushError
+  try {
+    IDBDatabase.prototype.transaction = function (stores, mode, ...options) {
+      if (mode === 'readwrite') {
+        injected = true
+        throw new DOMException('consumer flush failure', 'InvalidStateError')
+      }
+      return transaction.call(this, stores, mode, ...options)
+    }
+    try { await failed.execute(statement('transact', ':incoming/b')) } catch (e) { flushError = e }
+  } finally { IDBDatabase.prototype.transaction = transaction }
+  check(injected && typeof flushError === 'string' && flushError.startsWith('[STG-048]'), `IndexedDB flush failed (${flushError})`)
+  const readable = failed.beginWrite()
+  complete(readable.incomingRefs(TARGET, 2, 100), [':incoming/a', ':incoming/b'], 100, check, 'incomingRefs after failed IndexedDB flush')
+  let refused
+  try { await readable.commit() } catch (e) { refused = e }
+  check(typeof refused === 'string' && refused.startsWith('[STG-046]'), `failed-flush state still refuses commit (${refused})`)
+  readable.free()
+  failed.close()
+  failed.free()
+  const recovered = await BrowserDb.open(failedName)
+  const persisted = recovered.beginWrite()
+  complete(persisted.incomingRefs(TARGET, 1, 100), [':incoming/a'], 100, check, 'failed flush did not persist the second link')
+  persisted.rollback()
+  persisted.free()
+  recovered.close()
+  recovered.free()
+
   // Error type: a rejected promise whose reason starts with the error code,
   // as on every other API ("[PRS-011] Unknown command: nosuchcommand").
   let reason
@@ -132,11 +178,15 @@ async function run() {
   const query = '(query [:find ?n :where [?e :name ?n]])'
   if (sessionStorage.getItem('written') === null) {
     await db.execute('(transact [[:bob :name "Bob"]])')
+    await writeIncomingRefs(db, check)
+    db.close()
     sessionStorage.setItem('written', '1')
     return { phase: 'written', checks }
   }
   const names = JSON.parse(await db.execute(query)).results
   check(JSON.stringify(names) === '[["Bob"]]', 'IndexedDB database survives a page reload')
+  readIncomingRefs(db, check)
+  db.close()
   return { phase: 'read', checks }
 }
 

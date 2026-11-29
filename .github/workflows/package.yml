@@ -81,6 +81,11 @@ jobs:
         with:
           repository: project-minigraf/minigraf
           ref: ${{ inputs.core-ref }}
+      - name: Record WASI core revision
+        run: |
+          CORE_SHA=$(git rev-parse HEAD)
+          echo "WASI core commit: $CORE_SHA"
+          echo "WASI core commit: \`$CORE_SHA\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1

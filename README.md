@@ -226,7 +226,7 @@ try {
   rejects it, as a failed `execute` write does. `tx.rollback()` discards the
   transaction, and so does freeing it while open (`tx.free()`).
 - After a commit (successful or not) or a rollback the transaction is finished:
-  `execute` and `commit` throw or reject with `[API-018]`; `rollback` does nothing.
+  `execute`, `incomingRefs` and `commit` throw or reject with `[API-018]`; `rollback` does nothing.
 - While it is open, every other call on its database that reads or writes (`execute`,
   `query`, `prepare`, `checkpoint`, `importGraph`, another `beginWrite`, a prepared
   query's `execute`/`query`) throws or rejects with `[INT-001]`, so other asynchronous
@@ -234,6 +234,70 @@ try {
   returning its rows. A user function its queries run gets `[INT-001]` the same way.
   End every transaction, in a `finally`: JavaScript's collector may never free it.
 - Rules registered inside a transaction stay registered after a rollback.
+- Reentry from a registered user function running in the transaction's own statement
+  into that same transaction's `incomingRefs`, `execute`, `commit` or `rollback`
+  throws or rejects with `[INT-001]`. The transaction remains usable afterwards.
+
+### Incoming references
+
+`tx.incomingRefs(target: string, maxLinks: number, maxRecords: number): IncomingRefs`
+is synchronous. `target` is an entity UUID string. Both budgets are required finite
+integer numbers in **0..=2^32-1** (0 through 4,294,967,295). Zero, including `-0`,
+is a real limit; there is no unlimited sentinel. `maxLinks` caps live links and
+`maxRecords` caps examined records, including dead history. `recordsExamined` never
+exceeds `maxRecords`.
+
+The result is a plain object with this TypeScript discriminated union:
+
+```ts
+type IncomingRefs =
+  | { status: 'complete'; links: Array<{ source: string; attribute: string }>; recordsExamined: number }
+  | { status: 'exhausted'; budget: 'links' | 'records'; recordsExamined: number }
+```
+
+Only scalar **Ref** values count. Keywords (even aliases naming the target),
+UUID-looking strings and references inside sets are excluded. Valid time is ignored.
+The lookup sees committed data plus earlier statements in this transaction, including
+staged retractions. Sources are canonical lowercase UUID strings; link order is unspecified.
+An unknown target completes with an empty list, even with both budgets zero.
+
+**Require complete before deleting; retry or abandon on exhausted.** Exhausted
+results have no `links` property, so they cannot be used as a partial deletion list.
+Exhaustion does not undo earlier staged writes. Discover references before staging
+deletes, and only commit when discovery is complete:
+
+```js
+const tx = db.beginWrite()
+try {
+  const target = '3d0665da-b9c8-51cf-89e6-bef40ac4981c'
+  let result = tx.incomingRefs(target, 100, 1000)
+  if (result.status === 'exhausted') {
+    result = tx.incomingRefs(target, 1000, 10000) // retry in the same transaction
+  }
+  if (result.status === 'complete') {
+    for (const { source, attribute } of result.links) {
+      // Retract each exact Ref link only after complete discovery.
+      tx.execute(`(retract [[#uuid "${source}" ${attribute} #uuid "${target}"]])`)
+    }
+    await tx.commit()
+  } // still exhausted: abandon; finally rolls back
+} finally {
+  tx.rollback()
+}
+```
+
+Invalid UUIDs or budgets throw `[API-017]`. A finished transaction (including an
+in-flight commit) or closed database throws `[API-018]` before argument validation.
+Reentry from the transaction's own user function throws `[INT-001]` before lifecycle
+or argument validation. Complete, exhausted and invalid-argument calls leave the
+transaction open and preserve its earlier writes. Other read/storage failures remain
+errors, never complete-empty or exhausted results.
+
+This read stages nothing, consumes no transaction number and starts no flush. It
+works in memory, IndexedDB and OPFS. After an IndexedDB flush failure, a new
+transaction can still call `incomingRefs` over readable state, including applied but
+unconfirmed writes; commits remain refused with `[STG-046]` until close/reopen.
+Commit durability remains the `commit()` Promise.
 
 ### Not available in the browser
 
