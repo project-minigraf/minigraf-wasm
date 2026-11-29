@@ -70,12 +70,14 @@ async function run() {
     const name = `consumer-${crypto.randomUUID()}`
     await first.call('open', { name })
     await first.call('write')
+    checks.push(...await first.call('incoming-write'))
     let lockError
     try { await second.call('open', { name }) } catch (e) { lockError = e.message }
     check(lockError?.startsWith('[STG-026]'), 'another worker gets STG-026')
     await first.call('close')
     await second.call('open', { name })
     check(JSON.stringify(await second.call('names')) === '[["Alice"]]', 'close releases lock and acknowledged write reopens')
+    checks.push(...await second.call('incoming-read'))
     await second.call('close')
     await first.call('open', { name })
     first.stop()
