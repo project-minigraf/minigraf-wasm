@@ -2,9 +2,9 @@ name: WASM CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2.x]
   pull_request:
-    branches: [main]
+    branches: [main, v2.x]
   workflow_call:
     inputs:
       ref:
@@ -13,7 +13,7 @@ on:
         type: string
         default: ''
       core-ref:
-        description: 'minigraf core ref to build the WASI binary from (defaults to main)'
+        description: 'Optional core ref; must match the source core pin'
         required: false
         type: string
         default: ''
@@ -24,13 +24,50 @@ on:
         default: '0.0.0-ci'
 
 jobs:
+  release-fixtures:
+    name: Release helper fixtures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s .github/release -v
+      - run: python -m unittest discover -s .github -p 'test_*.py' -v
+
+  core-ref:
+    name: Select pinned WASI core
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.core.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_CORE_REF: ${{ inputs.core-ref }}
+        run: python .github/core_ref.py Cargo.toml --requested-ref "$REQUESTED_CORE_REF" >> "$GITHUB_OUTPUT"
+
   # Builds both npm tarballs as the release publishes them.
   package:
+    needs: core-ref
     name: Package
     uses: ./.github/workflows/package.yml
     with:
       ref: ${{ inputs.ref }}
-      core-ref: ${{ inputs.core-ref || 'main' }}
+      core-ref: ${{ needs.core-ref.outputs.ref }}
       version: ${{ inputs.version || '0.0.0-ci' }}
 
   # Installs each tarball into an empty project and runs its README quick start
