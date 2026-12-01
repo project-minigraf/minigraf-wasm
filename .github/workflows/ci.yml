@@ -2,83 +2,165 @@ name: WASM CI
 
 on:
   push:
-    branches: [main, v3]
+    branches: [main, v2.x, v3]
   pull_request:
-    branches: [main, v3]
+    branches: [main, v2.x, v3]
   workflow_call:
     inputs:
       ref:
-        description: 'Git ref to test (release.yml passes the pinned release tag)'
-        required: false
-        type: string
-        default: ''
-      core-ref:
-        description: 'minigraf core ref to build the WASI binary from (defaults to v3 on this branch)'
+        description: Source commit (independent of the workflow commit)
         required: false
         type: string
         default: ''
       version:
-        description: 'Version stamped into the tarballs (release.yml passes the release version)'
+        description: npm package version
         required: false
         type: string
         default: '0.0.0-ci'
+      prepared-artifact:
+        description: Prepared source bundle and release plan
+        required: false
+        type: string
+        default: ''
+      artifact-suffix:
+        description: Preparation attempt, retained when only failed jobs are retried
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
-  # Builds both npm tarballs as the release publishes them.
+  release-fixtures:
+    name: Release helper fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s .github/release -v
+      - run: python -m unittest discover -s .github -p test_wasm_release.py -v
+
+  select:
+    name: Select source consumer matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: W
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - if: inputs.prepared-artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: ${{ inputs.prepared-artifact }}
+          path: prepared
+      - if: inputs.prepared-artifact != ''
+        run: python W/.github/wasm_release.py materialize
+      - id: matrix
+        run: python W/.github/wasm_release.py matrix
+
   package:
     name: Package
     uses: ./.github/workflows/package.yml
     with:
       ref: ${{ inputs.ref }}
-      core-ref: ${{ inputs.core-ref || 'v3' }}
       version: ${{ inputs.version || '0.0.0-ci' }}
+      prepared-artifact: ${{ inputs.prepared-artifact || '' }}
+      artifact-suffix: ${{ inputs.artifact-suffix || '' }}
 
-  # Installs each tarball into an empty project and runs its README quick start
-  # and the consumer contract: @minigraf/browser in headless Chromium,
-  # @minigraf/wasi under node:wasi on every OS.
   consumer:
-    name: Consumer test (${{ matrix.package }}, ${{ matrix.os }}, ${{ matrix.browser }})
-    needs: package
+    name: Consumer (${{ matrix.package }}, ${{ matrix.os }}, ${{ matrix.browser }})
+    needs: [select, package]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { package: browser, os: ubuntu-24.04, browser: chromium }
-          - { package: browser, os: ubuntu-24.04, browser: firefox }
-          - { package: browser, os: ubuntu-24.04, browser: webkit }
-          # macOS WebKit (Cocoa) has OPFS in workers; the Linux build does not.
-          - { package: browser, os: macos-15, browser: webkit }
-          - { package: wasi, os: ubuntu-latest }
-          - { package: wasi, os: macos-15 }
-          - { package: wasi, os: windows-latest }
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v4
+          ref: ${{ github.workflow_sha }}
+          path: W
+          persist-credentials: false
+      - uses: actions/checkout@v4
         with:
-          node-version: '20'
+          ref: ${{ inputs.ref }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - if: inputs.prepared-artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: ${{ inputs.prepared-artifact }}
+          path: prepared
+      - if: inputs.prepared-artifact != ''
+        run: python W/.github/wasm_release.py materialize
       - uses: actions/download-artifact@v4
         with:
-          name: dist-${{ matrix.package }}
-          path: dist-${{ matrix.package }}
-      - name: Run consumer test
-        shell: bash
+          github-token: ${{ github.token }}
+          name: dist-npm-${{ inputs.artifact-suffix || github.run_attempt }}
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run selected source consumer and record actual engine
         env:
+          VERSION: ${{ inputs.version || '0.0.0-ci' }}
+          LEG: ${{ matrix.leg }}
           PLAYWRIGHT_DEPS: '1'
-          BROWSER: ${{ matrix.browser }}
-        run: bash consumer-test/run.sh ${{ matrix.package }} local dist-${{ matrix.package }} ${{ inputs.version || '0.0.0-ci' }}
+        run: python W/.github/wasm_release.py consumer
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consumer-${{ inputs.artifact-suffix || github.run_attempt }}-${{ matrix.leg }}
+          path: receipts/*.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
 
   readme-sync:
-    name: README quick starts match the consumer test
+    name: README examples match the source consumer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.workflow_sha }}
+          path: W
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: ${{ inputs.ref }}
-      - run: |
-          python3 -I consumer-test/readme_sync.py README.md consumer-test/browser/quickstart.js '## Browser (`@minigraf/browser`)'
-          python3 -I consumer-test/readme_sync.py README.md consumer-test/browser/opfs-example-worker.js '### OPFS worker'
-          python3 -I consumer-test/readme_sync.py README.md consumer-test/wasi/repl.mjs '## WASI (`@minigraf/wasi`)'
-          python3 -I consumer-test/readme_sync.py wasi-pkg/README.md consumer-test/wasi/repl.mjs
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - if: inputs.prepared-artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: ${{ inputs.prepared-artifact }}
+          path: prepared
+      - if: inputs.prepared-artifact != ''
+        run: python W/.github/wasm_release.py materialize
+      - run: python W/.github/wasm_release.py readme
