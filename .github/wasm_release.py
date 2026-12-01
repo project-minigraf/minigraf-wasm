@@ -133,7 +133,7 @@ def seal(plan, dist, receipts):
     if (browser != dict(prepared_sha=plan['prepared_sha'], dependency=plan['dependency'])
             or wasi['sha'] != plan['wasi_core_sha'] or wasi['version'] != plan['dependency']['version']):
         raise ReleaseError('conflicting browser/WASI provenance evidence')
-    if storage.sha256(dist / 'wasi-Cargo.lock') != wasi['lock_digest']:
+    if storage.text_sha256(dist / 'wasi-Cargo.lock') != wasi['lock_digest']:
         raise ReleaseError('WASI core lockfile differs from build evidence')
     consumers = {}
     for item in matrix_for_line(plan['source_line'])['include']:
@@ -150,10 +150,10 @@ def seal(plan, dist, receipts):
 
 
 def locked_commands(source, commands):
-    lock = storage.sha256(source / 'Cargo.lock')
+    lock = storage.text_sha256(source / 'Cargo.lock')
     for args in commands:
         command(args, cwd=source)
-        if storage.sha256(source / 'Cargo.lock') != lock:
+        if storage.text_sha256(source / 'Cargo.lock') != lock:
             raise ReleaseError('Cargo.lock changed during locked build')
 
 
@@ -179,7 +179,7 @@ def check_core(core, selection):
         raise ReleaseError(f'WASI core SHA {sha}: expected {selection["wasi_core_sha"]}')
     if not (core / 'Cargo.lock').is_file():
         command(['cargo', 'generate-lockfile'], cwd=core)
-    lock = storage.sha256(core / 'Cargo.lock')
+    lock = storage.text_sha256(core / 'Cargo.lock')
     graph = json.loads(command(['cargo', 'metadata', '--locked', '--format-version', '1',
                                 '--filter-platform', 'wasm32-wasip1'], cwd=core, capture=True))
     packages = [p for p in graph['packages'] if p['id'] == graph['resolve']['root']]
@@ -187,7 +187,7 @@ def check_core(core, selection):
     if (len(packages) != 1 or len(nodes) != 1 or packages[0]['name'] != 'minigraf'
             or packages[0]['source'] is not None or packages[0]['version'] != selection['dependency']['version']
             or sorted(nodes[0]['features']) != release.feature_closure({}, packages[0]['features'])
-            or storage.sha256(core / 'Cargo.lock') != lock):
+            or storage.text_sha256(core / 'Cargo.lock') != lock):
         raise ReleaseError(f'WASI core {sha}: wrong version, features or lockfile')
     return dict(sha=sha, version=packages[0]['version'], features=sorted(nodes[0]['features']),
                 lock_digest=lock, target='wasm32-wasip1')
@@ -197,7 +197,7 @@ def select_build(source, plan, destination):
     dependency = check_source(source, 'wasm32-unknown-unknown', plan)
     sha = core_sha(dependency)
     if plan and (dependency != plan['dependency'] or sha != plan['wasi_core_sha']
-                 or storage.sha256(source / 'Cargo.lock') != plan['lock_digest']):
+                 or storage.text_sha256(source / 'Cargo.lock') != plan['lock_digest']):
         raise ReleaseError('browser/WASI source differs from prepared evidence')
     selection = dict(dependency=dependency, wasi_core_sha=sha, source_line=source_line(source),
                      prepared_sha=command(['git', 'rev-parse', 'HEAD'], cwd=source, capture=True))
@@ -207,7 +207,7 @@ def select_build(source, plan, destination):
 
 def build_packages(source, core, dist, version, selection):
     dist.mkdir(parents=True, exist_ok=True)
-    browser_lock = storage.sha256(source / 'Cargo.lock')
+    browser_lock = storage.text_sha256(source / 'Cargo.lock')
     wasi = check_core(core, selection)
     locked_commands(source, [['wasm-pack', 'build', '--target', 'web', '--features', 'browser', '--locked']])
     locked_commands(core, [['cargo', 'build', '--locked', '--target', 'wasm32-wasip1', '--release', '--bin', 'minigraf']])
@@ -220,7 +220,7 @@ def build_packages(source, core, dist, version, selection):
         if package == 'wasi':
             command(['npm', 'test'], cwd=source / directory)
         command(['npm', 'pack', '--pack-destination', str(dist.resolve())], cwd=source / directory)
-    if storage.sha256(source / 'Cargo.lock') != browser_lock or storage.sha256(core / 'Cargo.lock') != wasi['lock_digest']:
+    if storage.text_sha256(source / 'Cargo.lock') != browser_lock or storage.text_sha256(core / 'Cargo.lock') != wasi['lock_digest']:
         raise ReleaseError('Cargo.lock changed during packaging')
     check_tarballs(dist, version, selection['wasi_core_sha'])
     storage.write_json(dist / 'provenance-browser.json',
@@ -241,9 +241,7 @@ def readme_sync(source):
 
 
 def command(args, cwd=None, capture=False):
-    if sys.platform == 'win32' and args[0] in {'npm', 'npx'}:
-        args = [args[0] + '.cmd', *args[1:]]
-    result = subprocess.run(args, cwd=cwd, text=True, check=True,
+    result = storage.run(args, cwd=cwd, text=True, check=True,
                             stdout=subprocess.PIPE if capture else None)
     return result.stdout.strip() if capture else None
 
@@ -478,7 +476,7 @@ def check_source(source, target, plan=None):
 
 
 def is_ancestor(source, ancestor, descendant):
-    result = subprocess.run(['git', 'merge-base', '--is-ancestor', ancestor, descendant], cwd=source)
+    result = storage.run(['git', 'merge-base', '--is-ancestor', ancestor, descendant], cwd=source)
     if result.returncode not in (0, 1):
         raise ReleaseError(f'git ancestry check failed for {ancestor} in {descendant}')
     return result.returncode == 0
@@ -510,7 +508,7 @@ def prepare(plan, source, transport):
         command(['git', 'config', 'user.name', 'github-actions[bot]'], cwd=source)
         command(['git', 'config', 'user.email', 'github-actions[bot]@users.noreply.github.com'], cwd=source)
         command(['git', 'add', 'Cargo.toml', 'Cargo.lock', 'README.md'], cwd=source)
-        diff = subprocess.run(['git', 'diff', '--cached', '--quiet'], cwd=source)
+        diff = storage.run(['git', 'diff', '--cached', '--quiet'], cwd=source)
         if diff.returncode == 1:
             command(['git', 'commit', '-m', f"chore: release {plan['tag']}"], cwd=source)
         elif diff.returncode != 0:
@@ -521,7 +519,7 @@ def prepare(plan, source, transport):
     plan['source_line'] = source_line(source)
     if plan['resume'] and (original['wasi_core_sha'] != plan['wasi_core_sha'] or original['source_line'] != plan['source_line']):
         raise ReleaseError('recovery-conflict: original WASI core or source contract changed')
-    plan['lock_digest'] = storage.sha256(source / 'Cargo.lock')
+    plan['lock_digest'] = storage.text_sha256(source / 'Cargo.lock')
     storage.write_json(transport / 'plan.json', plan)
     return plan
 
@@ -572,7 +570,7 @@ def materialize(source, prepared):
     command(['git', 'fetch', str((prepared / 'source.bundle').resolve()), 'HEAD'], cwd=source)
     command(['git', 'checkout', '--detach', plan['prepared_sha']], cwd=source)
     if (command(['git', 'rev-parse', 'HEAD'], cwd=source, capture=True) != plan['prepared_sha']
-            or storage.sha256(source / 'Cargo.lock') != plan['lock_digest']):
+            or storage.text_sha256(source / 'Cargo.lock') != plan['lock_digest']):
         raise ReleaseError('prepared commit or Cargo.lock does not match release plan')
 
 
@@ -590,7 +588,7 @@ def consumer(source, mode, dist, semver, leg, receipt):
     result, engine = 'failure', ''
     try:
         env = dict(os.environ, BROWSER=item['browser'])
-        output = subprocess.run(args, cwd=source, env=env, text=True, stdout=subprocess.PIPE,
+        output = storage.run(args, cwd=source, env=env, text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, check=False)
         print(output.stdout, flush=True)
         if item['package'] == 'browser':
