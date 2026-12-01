@@ -352,9 +352,96 @@ cargo build --target wasm32-wasip1 --release
 
 ## Cascade release
 
-This repo receives a `core-release` repository_dispatch from the minigraf monorepo
-cascade whenever a new version of the `minigraf` core crate is published. The release
-workflow pins the new version, commits, tags, and publishes both npm packages.
+Core sends `core-release` with `client_payload.version` set to the full tag, for
+example `v3.0.0-alpha`. After the #937 branch move, the default branch's release
+workflow builds 3.x from `main` and 2.x from `v2.x`, and updates only that source
+branch. Unsupported versions, missing branches and production runs dispatched
+from a non-default workflow fail. The old default branch needs its pre-move
+major-2 guard until the move is complete.
+
+The workflow commit supplies CI, packaging and verification for both source lines.
+The prepared source pins the exact crates.io version with the `browser` feature
+preserved; locked Cargo graphs and resolved features are checked before building.
+WASI uses the exact commit of the matching core tag, recorded as `minigrafCoreSha`
+in its npm package and in the release evidence. Core does not track its lockfile;
+WASI resolves one before building, validates that graph, then uses `--locked` and
+retains the lockfile with the tested evidence. Ordinary CI derives that commit
+from the source's registry pin or exact Git revision, never a moving core branch.
+The WASI package remains an in-memory REPL.
+
+The source contract selects the browser checks independently of the package label.
+3.x requires OPFS README sync, the TypeScript contract, Chromium, Firefox and
+Linux/macOS WebKit. 2.x runs its Chromium contract and advertises IndexedDB only.
+Both lines run WASI consumers on Linux, macOS and Windows. Receipts report the
+actual browser engine. The existing Linux WebKit OPFS limitation is checked by
+the 3.x consumer; macOS WebKit must support OPFS.
+
+Both `@minigraf/browser` and `@minigraf/wasi` keep the unprefixed SemVer version.
+A prerelease stamps both README installation commands with its exact version;
+a stable release restores the unqualified commands. Every npm publish supplies
+an explicit dist-tag. One decision covers both packages: prereleases use `next`,
+and stable releases use `latest` unless a higher stable major is already on
+`latest` for either package; then both packages use `maintenance-v<major>`
+(for example, `maintenance-v2`). A channel already pointing newer is preserved, and
+channel disagreements are reported. Publication and channel repair share a
+repository-wide concurrency group, with channels read after acquiring it.
+
+A missing older package is published with the explicit holding tag
+`release-<version>` (for example, `release-3.0.0-alpha`) without moving its channel.
+Holding tags are retained. The maintenance and holding tags avoid npm's rejection
+of SemVer ranges such as `v2`; see [npm's tag restrictions](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/).
+
+Publishing uses the existing `npm` environment and GitHub OIDC identity. The
+workflow installs npm 11.21.3 so `npm dist-tag add` can authenticate even when no
+package needs uploading. On **both packages**, the trusted publisher for this
+repository's `release.yml` must permit direct publishing and have **Allow npm
+dist-tag** enabled separately; publishing permission does not imply tag access.
+A failed repair stops the run with the package, tag and required permission in
+the error.
+See [npm's trusted-publisher instructions](https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing).
+These package settings and an actual authenticated repair must be verified in a
+hosted production run; public registry reads cannot establish write permission.
+
+Retry from the default workflow with the same full tag:
+
+```bash
+gh workflow run release.yml --ref main -f version=v3.0.0-alpha
+```
+
+The immutable annotated binding tag identifies the original tested commit,
+artifacts and evidence. A retry authenticates that original run, verifies its
+exact dependency and branch containment, compares published npm digests, uploads
+only missing original tarballs and repairs channels even if nothing is uploaded.
+It finishes with the exact-version registry consumers. Do not delete or move a
+tag, replace published bytes, or rebuild different bytes to get past a conflict.
+A legacy tag without evidence, expired artifacts or a digest mismatch stops
+recovery for investigation. A new release whose branch advanced before tagging
+must prepare and test again. Production publication/recovery failures retain
+`release-broken` reporting.
+
+Original tested artifacts and evidence request **90 days** of GitHub retention;
+the repository settings must allow that. Deleting or expiring them prevents safe
+recovery. Same-tag runs are serialized without canceling the running release.
+GitHub's default concurrency queue has one pending slot, so another arrival can
+cancel a pending run, including one waiting for npm publication. Redispatch a
+canceled release if still needed; cancellation is not publication success.
+
+A manual rehearsal sets `rehearsal=true`. Before the move, use `source_alias=v3`
+for a 3.x label and provide an exact 40-character `candidate` core SHA; use
+`source_alias=main` with `v2.0.12` and no candidate for the 2.x registry path.
+Aliases and candidate inputs are forbidden in production. A repository dispatch
+cannot enable rehearsal. The candidate's actual crate version is recorded
+separately from the artifact label, and both browser and WASI use that candidate.
+
+Preparation travels in a Git bundle in both modes, so no temporary remote branch
+is needed. Rehearsal always prepares from the source head and records what a
+production retry would select. It runs the same package and consumer path while
+tagging, publishing, channel changes and issue reporting are excluded. Its
+summary records workflow/source/prepared commits, branches and alias, dependency
+and WASI identities, artifact digests, actual consumer legs and empty lists of
+pushed/deleted refs. The two-line hosted rehearsal, negative routing runs and
+before/after safety record belong to core #960; #937 performs the post-move
+routing check, and #929 owns approved publication and final channel checks.
 
 ## License
 

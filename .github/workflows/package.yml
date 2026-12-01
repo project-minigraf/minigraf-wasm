@@ -1,9 +1,5 @@
 name: Package
 
-# Builds the two npm tarballs exactly as the release publishes them, stamped
-# with `version`: dist-browser (@minigraf/browser, wasm-pack) and dist-wasi
-# (@minigraf/wasi, the core REPL built for wasm32-wasip1 at `core-ref`).
-
 on:
   workflow_call:
     inputs:
@@ -11,130 +7,84 @@ on:
         required: false
         type: string
         default: ''
-      core-ref:
-        required: true
-        type: string
       version:
+        description: npm package version
         required: true
         type: string
+      prepared-artifact:
+        required: false
+        type: string
+        default: ''
+      artifact-suffix:
+        description: Preparation attempt, retained when only failed jobs are retried
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.eol
+  GIT_CONFIG_VALUE_1: lf
 
 jobs:
-  browser:
-    name: Package @minigraf/browser
+  package:
+    name: Build browser and WASI packages
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.workflow_sha }}
+          path: W
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: ${{ inputs.ref }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - if: inputs.prepared-artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: ${{ inputs.prepared-artifact }}
+          path: prepared
+      - if: inputs.prepared-artifact != ''
+        run: python W/.github/wasm_release.py materialize
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+          targets: wasm32-unknown-unknown, wasm32-wasip1
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Build browser WASM
-        run: wasm-pack build --target web --features browser
-      - name: Stamp package name, version and description; add the licenses
+          node-version: '24'
+      - name: Resolve browser graph and immutable WASI source
+        id: select
         env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "ERROR: VERSION '$VERSION' is not semver. Aborting."
-            exit 1
-          fi
-          cp LICENSE-MIT LICENSE-APACHE pkg/
-          node -e "
-            const fs = require('fs');
-            const p = 'pkg/package.json';
-            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
-            pkg.name = '@minigraf/browser';
-            pkg.version = process.env.VERSION;
-            pkg.description = 'Minigraf for the browser: a bi-temporal graph database with Datalog queries, persisted in IndexedDB or OPFS';
-            pkg.files.push('LICENSE-MIT', 'LICENSE-APACHE');
-            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
-          "
-      - name: Pack and check the tarball
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          mkdir dist
-          (cd pkg && npm pack --pack-destination ../dist)
-          TGZ="dist/minigraf-browser-$VERSION.tgz"
-          tar tzf "$TGZ" | sort | tee files.txt
-          for f in package.json README.md LICENSE-MIT LICENSE-APACHE \
-                   minigraf_wasm.js minigraf_wasm.d.ts minigraf_wasm_bg.wasm; do
-            grep -qx "package/$f" files.txt || { echo "::error::$TGZ has no $f"; exit 1; }
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist-browser
-          path: dist/*.tgz
-          if-no-files-found: error
-
-  wasi:
-    name: Package @minigraf/wasi
-    runs-on: ubuntu-latest
-    steps:
+          GH_TOKEN: ${{ github.token }}
+        run: python W/.github/wasm_release.py select
       - uses: actions/checkout@v4
         with:
           repository: project-minigraf/minigraf
-          ref: ${{ inputs.core-ref }}
-      - name: Record WASI core revision
-        run: |
-          CORE_SHA=$(git rev-parse HEAD)
-          echo "WASI core commit: $CORE_SHA"
-          echo "WASI core commit: \`$CORE_SHA\`" >> "$GITHUB_STEP_SUMMARY"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1
-      - name: Build WASI binary
-        run: cargo build --target wasm32-wasip1 --release --bin minigraf
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Check out wasm binding repo for wasi-pkg
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-          path: wasm-binding
-      - name: Stage the WASI binary and the licenses
-        run: |
-          cp target/wasm32-wasip1/release/minigraf.wasm wasm-binding/wasi-pkg/minigraf-wasi.wasm
-          cp wasm-binding/LICENSE-MIT wasm-binding/LICENSE-APACHE wasm-binding/wasi-pkg/
-      - name: Stamp package version
+          ref: ${{ steps.select.outputs.wasi_core_sha }}
+          path: core
+          persist-credentials: false
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Build locked graphs, test WASI loader and inspect both tarballs
         env:
           VERSION: ${{ inputs.version }}
-        run: |
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "ERROR: VERSION '$VERSION' is not semver. Aborting."
-            exit 1
-          fi
-          node -e "
-            const fs = require('fs');
-            const p = 'wasm-binding/wasi-pkg/package.json';
-            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
-            pkg.version = process.env.VERSION;
-            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
-          "
-      - name: Test WASI package
-        working-directory: wasm-binding/wasi-pkg
-        run: npm test
-      - name: Pack and check the tarball
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          mkdir dist
-          (cd wasm-binding/wasi-pkg && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
-          TGZ="dist/minigraf-wasi-$VERSION.tgz"
-          tar tzf "$TGZ" | sort | tee files.txt
-          for f in package.json README.md LICENSE-MIT LICENSE-APACHE \
-                   index.js index.d.ts minigraf-wasi.wasm; do
-            grep -qx "package/$f" files.txt || { echo "::error::$TGZ has no $f"; exit 1; }
-          done
+          CARGO_BUILD_JOBS: '5'
+        run: python W/.github/wasm_release.py build
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-wasi
-          path: dist/*.tgz
+          name: dist-npm-${{ inputs.artifact-suffix || github.run_attempt }}
+          path: dist/*
+          retention-days: 90
           if-no-files-found: error
