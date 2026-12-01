@@ -84,16 +84,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
-      - name: Build WASI binary
-        run: cargo build --target wasm32-wasip1 --release --bin minigraf
-      - uses: actions/setup-node@v4
+      - name: Check out workflow helpers
+        uses: actions/checkout@v4
         with:
-          node-version: '20'
+          ref: ${{ github.workflow_sha }}
+          path: W
+          persist-credentials: false
       - name: Check out wasm binding repo for wasi-pkg
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
           path: wasm-binding
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate and build pinned WASI core
+        env:
+          CORE_SHA: ${{ inputs.core-ref }}
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          sha256sum Cargo.lock > wasi-lock.sha256
+          cargo metadata --locked --format-version 1 --filter-platform wasm32-wasip1 > wasi-metadata.json
+          python W/.github/core_ref.py wasm-binding/Cargo.toml \
+            --sha "$(git rev-parse HEAD)" --expected "$CORE_SHA" --metadata wasi-metadata.json \
+            > wasm-binding/wasi-pkg/core-source.json
+          cargo build --locked --target wasm32-wasip1 --release --bin minigraf
+          sha256sum -c wasi-lock.sha256
+          cat wasm-binding/wasi-pkg/core-source.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - name: Stage the WASI binary and the licenses
         run: |
           cp target/wasm32-wasip1/release/minigraf.wasm wasm-binding/wasi-pkg/minigraf-wasi.wasm
@@ -111,6 +132,7 @@ jobs:
             const p = 'wasm-binding/wasi-pkg/package.json';
             const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
             pkg.version = process.env.VERSION;
+            pkg.files.push('core-source.json');
             fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
           "
       - name: Test WASI package
@@ -125,11 +147,18 @@ jobs:
           TGZ="dist/minigraf-wasi-$VERSION.tgz"
           tar tzf "$TGZ" | sort | tee files.txt
           for f in package.json README.md LICENSE-MIT LICENSE-APACHE \
-                   index.js index.d.ts minigraf-wasi.wasm; do
+                   index.js index.d.ts minigraf-wasi.wasm core-source.json; do
             grep -qx "package/$f" files.txt || { echo "::error::$TGZ has no $f"; exit 1; }
           done
       - uses: actions/upload-artifact@v4
         with:
           name: dist-wasi
           path: dist/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasi-core-evidence
+          path: |
+            Cargo.lock
+            wasm-binding/wasi-pkg/core-source.json
           if-no-files-found: error
