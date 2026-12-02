@@ -1,7 +1,7 @@
 # minigraf (WebAssembly)
 
-WebAssembly builds of [Minigraf](https://github.com/project-minigraf/minigraf) — zero-config,
-single-file, embedded bi-temporal graph database with Datalog queries.
+WebAssembly builds of [Minigraf](https://github.com/project-minigraf/minigraf), an embedded graph database.
+Use bi-temporal Datalog queries without running a separate database server. The browser and WASI packages have different storage options, described below.
 
 Two packages are published from this repo:
 
@@ -45,9 +45,9 @@ Other methods:
 
 ## WASI (`@minigraf/wasi`)
 
-The package is the Minigraf REPL compiled to `wasm32-wasip1`, not a library: it
-reads Datalog commands from stdin and prints the results to stdout, over an
-in-memory database. In `repl.mjs`:
+The package runs the Minigraf REPL compiled to `wasm32-wasip1`. It reads
+Datalog commands from stdin, runs them on an in-memory database, and prints
+results to stdout. It has no library API. In `repl.mjs`:
 
 ```js
 import { WASI } from "node:wasi";
@@ -78,9 +78,10 @@ cargo build --target wasm32-wasip1 --release
 
 ## Cascade release
 
-This repo receives a `core-release` repository_dispatch from the minigraf monorepo
-cascade whenever a new version of the `minigraf` core crate is published. The release
-workflow pins the new version, commits, tags, and publishes both npm packages.
+The core release cascade sends a `core-release` event. The WASM release
+workflow on `main` selects `v2.x` for 2.x releases. It builds both packages
+against the matching core version, tests them, then commits, tags, and publishes
+the tested packages. See the [release workflow notes on main](https://github.com/project-minigraf/minigraf-wasm/blob/main/README.md#cascade-release) for retries and rehearsals.
 
 ## License
 
