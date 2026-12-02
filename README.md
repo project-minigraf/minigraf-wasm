@@ -1,9 +1,15 @@
 # minigraf (WebAssembly)
 
-WebAssembly builds of [Minigraf](https://github.com/project-minigraf/minigraf) — zero-config,
-single-file, embedded bi-temporal graph database with Datalog queries.
+WebAssembly builds of [Minigraf](https://github.com/project-minigraf/minigraf), an embedded graph database.
+Use bi-temporal Datalog queries without running a separate database server. The browser and WASI packages have different storage options, described below.
 
-Two packages are published from this repo:
+This branch documents the 3.x API. An unversioned npm install uses npm's
+`latest` tag. If that tag still points to 2.x, use the
+[2.x README](https://github.com/project-minigraf/minigraf-wasm/blob/v2.x/README.md).
+For a 3.x prerelease, install an exact version listed on the relevant npm
+package page below.
+
+This repo publishes two packages:
 
 | Package | Target | Install |
 |---------|--------|---------|
@@ -60,7 +66,7 @@ If one meta page is damaged, OPFS reopens at the other valid page, which can los
 an acknowledged commit if its newest meta later rots. Origin quota and eviction
 are browser-managed, as with IndexedDB. The application may request
 `navigator.storage.persist()`; Minigraf never does so itself. See the core
-[durability contract](https://github.com/project-minigraf/minigraf/blob/v3/docs/DURABILITY.md).
+[durability contract](https://github.com/project-minigraf/minigraf/blob/main/docs/DURABILITY.md).
 
 ### OPFS worker
 
@@ -426,22 +432,28 @@ GitHub's default concurrency queue has one pending slot, so another arrival can
 cancel a pending run, including one waiting for npm publication. Redispatch a
 canceled release if still needed; cancellation is not publication success.
 
-A manual rehearsal sets `rehearsal=true`. Before the move, use `source_alias=v3`
-for a 3.x label and provide an exact 40-character `candidate` core SHA; use
-`source_alias=main` with `v2.0.12` and no candidate for the 2.x registry path.
-Aliases and candidate inputs are forbidden in production. A repository dispatch
-cannot enable rehearsal. The candidate's actual crate version is recorded
-separately from the artifact label, and both browser and WASI use that candidate.
+To rehearse a release, manually run `release.yml` from `main` with
+`rehearsal=true`. Omit `source_alias`:
 
-Preparation travels in a Git bundle in both modes, so no temporary remote branch
-is needed. Rehearsal always prepares from the source head and records what a
-production retry would select. It runs the same package and consumer path while
-tagging, publishing, channel changes and issue reporting are excluded. Its
-summary records workflow/source/prepared commits, branches and alias, dependency
-and WASI identities, artifact digests, actual consumer legs and empty lists of
-pushed/deleted refs. The two-line hosted rehearsal, negative routing runs and
-before/after safety record belong to core #960; #937 performs the post-move
-routing check, and #929 owns approved publication and final channel checks.
+- For 3.x, use `version=v3.0.0-alpha` and set `candidate` to the exact
+  40-character core commit SHA. The workflow tests `main`. Browser and WASI
+  builds both use the same core commit; its crate version is recorded
+  separately from the npm package version.
+- For 2.x, use `version=v2.0.12` (or the 2.x version you want to test) and omit
+  `candidate`. The workflow tests `v2.x` against the published core version.
+
+Production does not accept aliases or candidates. A repository dispatch cannot
+start a rehearsal. In either mode, a Git bundle carries the prepared commit
+without a temporary remote branch. Rehearsals build and test from the selected
+branch head and show what a production retry would select. They do not push or
+delete refs, publish packages, change dist-tags, or update issues. The summary
+records the workflow, source and prepared commits, branch and alias, dependency
+and WASI versions and commits, artifact hashes, and consumer tests that ran.
+
+See [#960](https://github.com/project-minigraf/minigraf/issues/960) for the
+rehearsal records, [#937](https://github.com/project-minigraf/minigraf/issues/937)
+for post-move checks, and [#929](https://github.com/project-minigraf/minigraf/issues/929)
+for publication and final dist-tag checks.
 
 ## License
 

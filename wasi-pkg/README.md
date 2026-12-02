@@ -26,18 +26,17 @@ printf '%s\n' '(transact [[:alice :name "Alice"]])' '(query [:find ?n :where [?e
 
 ## Transactions
 
-The package is the REPL, not a library: there is no API to call. Every
-command it reads commits on its own, as one transaction, and a command that
-fails leaves the ones before it committed. It has no explicit transactions
-(no begin, commit or rollback commands). For explicit write transactions,
-use `@minigraf/browser` (`BrowserDb.beginWrite()`), `@minigraf/node` or
-another binding (minigraf#824).
+This package runs the command-line REPL and has no library API. Each
+successful command commits independently. If a command fails, earlier commits
+are unchanged. The REPL has no begin, commit, or rollback commands. For
+explicit write transactions, use a 3.x binding such as `@minigraf/browser`
+(`BrowserDb.beginWrite()`) or the Node.js package `minigraf` (minigraf#824).
 
-The incoming-reference lookup is not available from this auto-commit REPL, which
-has no transaction handles or lookup command. For `incoming_refs`, use the Rust
-`minigraf` crate compiled for WASI (`WriteTransaction::incoming_refs` or
-`OwnedWriteTransaction::incoming_refs`), or a transaction-capable binding such as
-`@minigraf/browser` (`tx.incomingRefs`) or `@minigraf/node`.
+The REPL has no incoming-reference lookup command. To look up incoming
+references in a transaction, use the 3.x Rust `minigraf` crate built for WASI
+(`WriteTransaction::incoming_refs` or `OwnedWriteTransaction::incoming_refs`)
+or a 3.x binding such as `@minigraf/browser` (`tx.incomingRefs`) or `minigraf`
+for Node.js.
 
 Use `MINIGRAF_WASI_WASM_PATH` or the `wasmPath` option to point the loader at
 an alternate `.wasm` file during tests or custom packaging.
