@@ -118,7 +118,7 @@ async function run() {
   }
   check(typeof finished === 'string' && finished.startsWith('[API-018] '), `a finished transaction is API-018 (${finished})`)
 
-  // Incoming references (minigraf#925), through the packed package's JS glue.
+  // Test incoming reference lookup through the installed package (minigraf#925).
   const incoming = BrowserDb.openInMemory()
   await writeIncomingRefs(incoming, check)
   readIncomingRefs(incoming, check)
@@ -129,8 +129,8 @@ async function run() {
   closed.free()
   incoming.free()
 
-  // Inject a real IndexedDB flush failure at the storage boundary. Restoring
-  // the API before checking STG-046 proves it is the database's failed state.
+  // Force an IndexedDB flush to fail. Restore the API before checking STG-046
+  // so the test checks the database's failed state, not a second injected error.
   const failedName = `incoming-failed-${crypto.randomUUID()}`
   const failed = await BrowserDb.open(failedName)
   await failed.execute(statement('transact', ':incoming/a'))
