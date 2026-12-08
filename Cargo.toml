@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Unreleased v3 core (format v8). Switches to version = "=3.0.0" at the v3.0.0 release.
-minigraf = { git = "https://github.com/project-minigraf/minigraf", rev = "38b10383d6c94c1ae39091ef34e75f68d3d8c76f", features = ["browser"] }
+minigraf = { "features" = ["browser"], "version" = "=3.0.0-alpha" }
 
 [features]
 browser = ["minigraf/browser"]
