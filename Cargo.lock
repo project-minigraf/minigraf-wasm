@@ -153,8 +153,7 @@ checksum = "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4"
 [[package]]
 name = "minigraf"
 version = "3.0.0-alpha"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c555d390282224fa958ee66c64b880a78dcd87c55e57fceb79c2d6ff98c49630"
+source = "git+https://github.com/project-minigraf/minigraf?rev=c4a46fd5186b4b335a8f9d9fdf1f72088c219f9f#c4a46fd5186b4b335a8f9d9fdf1f72088c219f9f"
 dependencies = [
  "anyhow",
  "crc32fast",

@@ -71,6 +71,7 @@ async function run() {
     await first.call('open', { name })
     await first.call('write')
     checks.push(...await first.call('incoming-write'))
+    checks.push(...await first.call('updates-write'))
     let lockError
     try { await second.call('open', { name }) } catch (e) { lockError = e.message }
     check(lockError?.startsWith('[STG-026]'), 'another worker gets STG-026')
@@ -78,6 +79,7 @@ async function run() {
     await second.call('open', { name })
     check(JSON.stringify(await second.call('names')) === '[["Alice"]]', 'close releases lock and acknowledged write reopens')
     checks.push(...await second.call('incoming-read'))
+    checks.push(...await second.call('updates-read'))
     await second.call('close')
     await first.call('open', { name })
     first.stop()

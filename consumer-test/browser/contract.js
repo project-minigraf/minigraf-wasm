@@ -3,6 +3,7 @@
 // the page, and the second reads it back.
 import init, { BrowserDb } from '@minigraf/browser'
 import { writeIncomingRefs, readIncomingRefs, expectCode, complete, TARGET, statement } from './incoming-refs.js'
+import { writeUpdates, readUpdates } from './updates.js'
 
 const checks = []
 const check = (ok, what) => {
@@ -179,6 +180,7 @@ async function run() {
   if (sessionStorage.getItem('written') === null) {
     await db.execute('(transact [[:bob :name "Bob"]])')
     await writeIncomingRefs(db, check)
+    await writeUpdates(db, check)
     db.close()
     sessionStorage.setItem('written', '1')
     return { phase: 'written', checks }
@@ -186,6 +188,7 @@ async function run() {
   const names = JSON.parse(await db.execute(query)).results
   check(JSON.stringify(names) === '[["Bob"]]', 'IndexedDB database survives a page reload')
   readIncomingRefs(db, check)
+  readUpdates(db, check)
   db.close()
   return { phase: 'read', checks }
 }

@@ -209,7 +209,7 @@ await db.execute('(query [:find (product ?a) :where [?e :age ?a]])')
 ### Write transactions
 
 `db.beginWrite()` opens a write transaction (minigraf#824; first in the release built on
-core v3.0.0, core commit `32d71ce0`). Run `transact`, `retract`, and `query`
+core v3.0.0, core commit `32d71ce0`). Run `transact`, `retract`, `update`, and `query`
 statements in the transaction. Queries see the changes staged there. Commit to apply them together,
 or roll back to discard them:
 
@@ -233,7 +233,7 @@ try {
   rejects it, as a failed `execute` write does. `tx.rollback()` discards the
   transaction, and so does freeing it while open (`tx.free()`).
 - After a commit (successful or not) or a rollback the transaction is finished:
-  `execute`, `incomingRefs` and `commit` throw or reject with `[API-018]`; `rollback` does nothing.
+  `execute`, `executeWith`, `incomingRefs` and `commit` throw or reject with `[API-018]`; `rollback` does nothing.
 - While it is open, every other call on its database that reads or writes (`execute`,
   `query`, `prepare`, `checkpoint`, `importGraph`, another `beginWrite`, a prepared
   query's `execute`/`query`) throws or rejects with `[INT-001]`, including calls from
@@ -242,8 +242,66 @@ try {
   collection may never free it.
 - Rules registered inside a transaction stay registered after a rollback.
 - Reentry from a registered user function running in the transaction's own statement
-  into that same transaction's `incomingRefs`, `execute`, `commit` or `rollback`
+  into that same transaction's `incomingRefs`, `execute`, `executeWith`, `commit` or `rollback`
   throws or rejects with `[INT-001]`. The transaction remains usable afterwards.
+
+### Bounded updates
+
+From core v3.0.0, `tx.executeWith(datalog: string, bindings?: object | null): string`
+runs typed queries and updates synchronously. Omitted or null bindings mean an
+empty object. It accepts the [prepared-query bind forms](#prepared-queries),
+including sets; names omit `$`. Use a Keyword for a template attribute slot
+and integers for the required `:max-work` and `:max-writes` slots. A plain string
+in an attribute slot gives `[API-024]`. Zero is a real cap; nonnegative integer
+caps above the browser's 32-bit maximum saturate.
+
+Updates require an explicit write transaction in all storage modes. Literal
+updates use `tx.execute`; database-level `execute` and `prepare` reject updates
+with `[API-028]`. Typed execution accepts only query and update (`[API-029]`
+for other commands). Unfilled slots through `execute` give `[API-010]`.
+
+With an open `db`, this replaces three draft statuses. `result` is `'{"ok":true}'`
+and `ready` is `[[":ready"], [":ready"], [":ready"]`:
+
+```js
+const UPDATE = `(update [:where [?e :task/status :draft]
+  :retract [[?e :task/status :draft]] :assert [[?e $attribute $status]]
+  :max-work $work :max-writes $writes])`
+const bindings = {
+  attribute: { type: 'keyword', value: ':task/status' },
+  status: { type: 'keyword', value: ':ready' },
+  work: 1000,
+  writes: 6,
+}
+
+const tx = db.beginWrite()
+tx.execute('(transact [[:a :task/status :draft] [:b :task/status :draft] [:c :task/status :draft]])')
+const result = tx.executeWith(UPDATE, bindings)
+const ready = JSON.parse(tx.executeWith(
+  '(query [:find ?s :where [?e :task/status ?s] [(= ?s $wanted)] [(keyword? ?s)]])',
+  { wanted: { type: 'keyword', value: ':ready' } },
+)).results
+await tx.commit()
+```
+
+An update sees earlier statements in its transaction, never its own writes.
+Nothing is staged on failure; earlier statements stay. Correct the bindings or
+budgets and retry in the same transaction. Commit persists the accepted changes;
+rollback discards them. Lifecycle checks precede binding getters: callback or
+getter reentry gives `[INT-001]`, then finished or closed handles give `[API-018]`.
+
+Errors retain the core codes: `PRS-126..129` for update syntax (including
+`PRS-127` for a missing budget), `PRS-115` for negative caps, `QRY-016` for
+exhausted work, `QRY-017` for the write cap, `QRY-018` for assert/retract conflicts,
+`QRY-019` for user functions reached by an update (not invoked), and `QRY-020`
+for invalid instantiated templates. Binding errors are `API-022` (missing slot),
+`API-023` (unsupported slot position), and `API-024` (wrong kind). `API-025`
+rejects forbidden overrides, `API-019` invalid time windows, and `QRY-012`
+exhausted query memory. Host conversion errors keep their prepared-query behavior.
+Storage failures follow the storage mode's failed-handle contract.
+
+See the [core update contract](https://github.com/project-minigraf/minigraf/blob/main/docs/superpowers/specs/2026-12-11-1014-public-update-design.md)
+and [derived-write budgets](https://github.com/project-minigraf/minigraf/blob/main/docs/CONFIGURATION.md#derived-write-budgets).
 
 ### Incoming references
 

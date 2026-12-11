@@ -32,6 +32,11 @@ are unchanged. The REPL has no begin, commit, or rollback commands. For
 explicit write transactions, use a 3.x binding such as `@minigraf/browser`
 (`BrowserDb.beginWrite()`) or the Node.js package `minigraf` (minigraf#824).
 
+Bounded `update` is unavailable in the auto-commit REPL (`API-028`). A rejected
+update leaves earlier transacted facts unchanged. Use Rust compiled for WASI
+(`WriteTransaction::execute_with` or `OwnedWriteTransaction::execute_with`) or a
+transaction-capable binding such as `@minigraf/browser` or Node.js `minigraf`.
+
 The REPL has no incoming-reference lookup command. To look up incoming
 references in a transaction, use the 3.x Rust `minigraf` crate built for WASI
 (`WriteTransaction::incoming_refs` or `OwnedWriteTransaction::incoming_refs`)

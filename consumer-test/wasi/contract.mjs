@@ -76,3 +76,14 @@ function repl(lines) {
   assert.match(r.stdout, /^"?Alice"?$/m, `the first command's fact is gone: ${r.stdout}`);
   console.log("ok: every REPL command commits on its own");
 }
+
+{
+  const r = repl([
+    '(transact [[:task :task/status :draft]])',
+    '(update [:where [?e :task/status :draft] :retract [[?e :task/status :draft]] :assert [[?e :task/status :ready]] :max-work 1000 :max-writes 2])',
+    '(query [:find ?s :where [?e :task/status ?s]])',
+  ]);
+  assert.match(r.stderr, /^Error: \[API-028\] /m);
+  assert.deepEqual(r.stdout.split("\n").filter((line) => /^:(draft|ready)$/.test(line)), [":draft"]);
+  console.log("ok: REPL update is API-028 and earlier transacted facts remain");
+}
