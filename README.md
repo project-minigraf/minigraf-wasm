@@ -233,7 +233,8 @@ try {
   rejects it, as a failed `execute` write does. `tx.rollback()` discards the
   transaction, and so does freeing it while open (`tx.free()`).
 - After a commit (successful or not) or a rollback the transaction is finished:
-  `execute`, `executeWith`, `incomingRefs` and `commit` throw or reject with `[API-018]`; `rollback` does nothing.
+  `execute`, `executeWith`, `incomingRefs`, `commit` and `commitWithVersion` throw or reject
+  with `[API-018]`; `rollback` does nothing.
 - While it is open, every other call on its database that reads or writes (`execute`,
   `query`, `prepare`, `checkpoint`, `importGraph`, another `beginWrite`, a prepared
   query's `execute`/`query`) throws or rejects with `[INT-001]`, including calls from
@@ -242,8 +243,43 @@ try {
   collection may never free it.
 - Rules registered inside a transaction stay registered after a rollback.
 - Reentry from a registered user function running in the transaction's own statement
-  into that same transaction's `incomingRefs`, `execute`, `executeWith`, `commit` or `rollback`
+  into that same transaction's `incomingRefs`, `execute`, `executeWith`, `commit`,
+  `commitWithVersion` or `rollback`
   throws or rejects with `[INT-001]`. The transaction remains usable afterwards.
+
+### Read and commit versions
+
+To tell whether a read included a write, compare two transaction numbers from the same
+open database (minigraf#1031, first in the next 3.0.0-line release):
+
+```js
+const tx = db.beginWrite()
+let version
+try {
+  tx.execute('(transact [[:alice :balance 90]])')
+  version = await tx.commitWithVersion() // a bigint, or undefined if there was nothing to record
+} finally {
+  tx.rollback()
+}
+
+const cursor = db.query('(query [:find ?b :where [:alice :balance ?b]])')
+if (version !== undefined && cursor.snapshotVersion() >= version) {
+  // The history this query reads includes the commit, even if a filter hides its facts.
+}
+cursor.close()
+```
+
+- `cursor.snapshotVersion()` returns the newest transaction number recorded in the
+  history the cursor reads, or `0n` for an empty history. It also works after the last
+  row, and throws `[API-018]` once the cursor or its database is closed.
+- `commitWithVersion()` settles as `commit()` does. A rejection gives no number, even if
+  reads already show the facts.
+- When you call `importGraph()`, discard every earlier commit number, including one from a
+  `commitWithVersion()` that is still pending, even if the import rejects. They may belong
+  to the replaced data. Once an import has replaced it, `snapshotVersion()` on a cursor
+  opened before throws `[API-018]`.
+- Do not compare numbers across a reopen, between databases or after the 64-bit counter runs
+  out, or take one as proof of durability. See [comparison limits](https://github.com/project-minigraf/minigraf/blob/main/docs/DURABILITY.md#read-and-commit-versions).
 
 ### Bounded updates
 

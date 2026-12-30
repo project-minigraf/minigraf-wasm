@@ -4,6 +4,7 @@
 import init, { BrowserDb } from '@minigraf/browser'
 import { writeIncomingRefs, readIncomingRefs, expectCode, complete, TARGET, statement } from './incoming-refs.js'
 import { writeUpdates, readUpdates } from './updates.js'
+import { checkVersions } from './versions.js'
 
 const checks = []
 const check = (ok, what) => {
@@ -119,6 +120,18 @@ async function run() {
   }
   check(typeof finished === 'string' && finished.startsWith('[API-018] '), `a finished transaction is API-018 (${finished})`)
 
+  const versions = BrowserDb.openInMemory()
+  await checkVersions(versions, check)
+  const replaced = versions.query('(query [:find ?n :where [?e :version/n ?n]])')
+  await versions.importGraph(versions.exportGraph())
+  expectCode(() => replaced.snapshotVersion(), 'API-018', check, 'version after an import')
+  const orphan = versions.query('(query [:find ?n :where [?e :version/n ?n]])')
+  versions.close()
+  expectCode(() => orphan.snapshotVersion(), 'API-018', check, 'version after the database closes')
+  replaced.free()
+  orphan.free()
+  versions.free()
+
   // Test incoming reference lookup through the installed package (minigraf#925).
   const incoming = BrowserDb.openInMemory()
   await writeIncomingRefs(incoming, check)
@@ -189,6 +202,7 @@ async function run() {
   check(JSON.stringify(names) === '[["Bob"]]', 'IndexedDB database survives a page reload')
   readIncomingRefs(db, check)
   readUpdates(db, check)
+  await checkVersions(db, check)
   db.close()
   return { phase: 'read', checks }
 }

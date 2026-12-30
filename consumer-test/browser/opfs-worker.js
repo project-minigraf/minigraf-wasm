@@ -2,6 +2,7 @@
 import init, { BrowserDb } from '/node_modules/@minigraf/browser/minigraf_wasm.js'
 import { writeIncomingRefs, readIncomingRefs } from './incoming-refs.js'
 import { writeUpdates, readUpdates } from './updates.js'
+import { checkVersions } from './versions.js'
 
 await init()
 let db
@@ -25,7 +26,8 @@ self.onmessage = async ({ data: { id, op, name, bytes } }) => {
       case 'incoming-write':
       case 'incoming-read':
       case 'updates-write':
-      case 'updates-read': {
+      case 'updates-read':
+      case 'versions': {
         const checks = []
         const check = (ok, label) => {
           if (!ok) throw new Error(label)
@@ -34,7 +36,8 @@ self.onmessage = async ({ data: { id, op, name, bytes } }) => {
         if (op === 'incoming-write') await writeIncomingRefs(db, check)
         else if (op === 'incoming-read') readIncomingRefs(db, check)
         else if (op === 'updates-write') await writeUpdates(db, check)
-        else readUpdates(db, check)
+        else if (op === 'updates-read') readUpdates(db, check)
+        else await checkVersions(db, check)
         value = checks
         break
       }
