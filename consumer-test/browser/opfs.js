@@ -80,6 +80,7 @@ async function run() {
     check(JSON.stringify(await second.call('names')) === '[["Alice"]]', 'close releases lock and acknowledged write reopens')
     checks.push(...await second.call('incoming-read'))
     checks.push(...await second.call('updates-read'))
+    checks.push(...await second.call('versions'))
     await second.call('close')
     await first.call('open', { name })
     first.stop()

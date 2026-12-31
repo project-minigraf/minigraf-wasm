@@ -78,8 +78,8 @@ case "$PKG" in
   browser)
     cp "$HERE"/browser/*.html "$HERE"/browser/*.js "$HERE"/browser/*.ts "$HERE/browser/driver.mjs" .
     npm install --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION" "typescript@$TYPESCRIPT_VERSION"
-    npx tsc --noEmit --strict --target ES2020 --lib ES2020,DOM,ESNext.Disposable --module ESNext --moduleResolution bundler incoming-refs.ts updates.ts
-    echo "ok: incomingRefs and executeWith declarations"
+    npx tsc --noEmit --strict --target ES2020 --lib ES2020,DOM,ESNext.Disposable --module ESNext --moduleResolution bundler incoming-refs.ts updates.ts versions.ts
+    echo "ok: incomingRefs, executeWith and version declarations"
     if [ "${PLAYWRIGHT_DEPS:-}" = 1 ]; then
       npx playwright install --with-deps "${BROWSER:-chromium}"
     else
