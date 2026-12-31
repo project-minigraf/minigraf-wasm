@@ -205,6 +205,10 @@ await db.execute('(query [:find (product ?a) :where [?e :age ?a]])')
   once. `execute`, `checkpoint` and `importGraph` return a Promise that starts only after
   the outer query has returned, so the function cannot wait for it, and the outer query
   does not see its write.
+  From the next 3.0.0-line release, `beginWrite` also runs at once from any query
+  (minigraf#1037). The outer query does not see what that transaction commits. In
+  3.0.0-alpha it fails with `[QRY-014]` in a query run by `db.execute()`, or in a rule
+  that `db.query()` evaluates.
 
 ### Write transactions
 
